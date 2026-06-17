@@ -1,0 +1,284 @@
+openapi: 3.1.0
+info:
+  title: Case 3 — User Management API
+  description: |
+    REST API учебного проекта управления пользователями.
+
+    Слои приложения: `routes` → `services` → `models` → `database`.
+
+    При создании пользователя к переданным тегам автоматически добавляется `"new"`.
+    Эндпоинт активации запускает фоновый поток; поле `active` в ответе — снимок
+    списка на момент ответа (до завершения потока).
+  version: 1.0.0
+  contact:
+    name: Case 3 AI for Coding
+
+jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
+
+servers:
+  - url: http://localhost:8080
+    description: Локальный сервер разработки
+
+tags:
+  - name: users
+    description: CRUD и активация пользователей
+  - name: system
+    description: Служебные и демонстрационные эндпоинты
+
+paths:
+  /users:
+    post:
+      operationId: createUser
+      tags: [users]
+      summary: Создать пользователя
+      description: |
+        Создаёт нового пользователя с уникальным именем.
+        Поле `tags` необязательно; если передано, должно быть массивом строк.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+            examples:
+              withTags:
+                summary: С тегами
+                value:
+                  name: alice
+                  tags: [starter]
+              nameOnly:
+                summary: Только имя
+                value:
+                  name: bob
+      responses:
+        "201":
+          description: Пользователь успешно создан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateUserResponse"
+              example:
+                id: 1
+                name: alice
+        "400":
+          description: Некорректный запрос
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                missingName:
+                  summary: Пустое имя
+                  value:
+                    error: name is required
+                invalidTags:
+                  summary: Неверный тип tags
+                  value:
+                    error: tags must be a list
+        "409":
+          description: Пользователь с таким именем уже существует
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: user already exists
+
+  /users/{uid}:
+    get:
+      operationId: getUserById
+      tags: [users]
+      summary: Получить пользователя по ID
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Пользователь найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+              example:
+                id: 1
+                name: alice
+                tags: [starter, new]
+        "404":
+          description: Пользователь не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: not found
+
+  /users/{uid}/activate:
+    post:
+      operationId: activateUser
+      tags: [users]
+      summary: Пометить пользователя активным
+      description: |
+        Запускает фоновый daemon-поток, который добавляет `uid` в потокобезопасный
+        список активных пользователей (максимум 5 записей, старые удаляются).
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "202":
+          description: Задача принята в обработку
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivateResponse"
+              example:
+                status: processing
+                active: [1, 2, 3]
+
+  /slow:
+    get:
+      operationId: runSlowTask
+      tags: [system]
+      summary: Запустить фоновую нагрузку
+      description: |
+        Запускает `long_running_task(10_000)` в отдельном daemon-потоке.
+        HTTP-ответ возвращается немедленно, не дожидаясь завершения вычислений.
+      responses:
+        "202":
+          description: Задача запущена в фоне
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessingResponse"
+              example:
+                status: processing
+
+  /wrong:
+    get:
+      operationId: demonstrateErrorHandling
+      tags: [system]
+      summary: Демонстрация обработки ошибок
+      description: |
+        Намеренно вызывает деление на ноль и возвращает JSON с кодом 500.
+        Успешный ответ `200` в спецификации указан для полноты контракта,
+        но на практике не возвращается.
+      responses:
+        "200":
+          description: Успешный ответ (теоретически, не достигается в текущей реализации)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessDataResponse"
+        "500":
+          description: Ошибка деления на ноль
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: division by zero
+
+components:
+  parameters:
+    UserId:
+      name: uid
+      in: path
+      required: true
+      description: Числовой идентификатор пользователя
+      schema:
+        type: integer
+        minimum: 1
+      example: 1
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          description: Текстовое описание ошибки
+
+    CreateUserRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Уникальное имя пользователя (пробелы по краям обрезаются)
+          example: alice
+        tags:
+          type: array
+          items:
+            type: string
+          description: |
+            Необязательный список тегов. К переданным тегам сервис
+            автоматически добавляет `"new"`.
+          example: [starter]
+
+    CreateUserResponse:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          description: Идентификатор созданного пользователя
+          example: 1
+        name:
+          type: string
+          description: Имя пользователя
+          example: alice
+
+    User:
+      type: object
+      required: [id, name, tags]
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: alice
+        tags:
+          type: array
+          items:
+            type: string
+          description: Список тегов пользователя (включая автоматически добавленный `"new"`)
+          example: [starter, new]
+
+    ActivateResponse:
+      type: object
+      required: [status, active]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [processing]
+          description: Статус фоновой операции
+        active:
+          type: array
+          items:
+            type: integer
+          description: Снимок списка активных user ID на момент ответа
+          example: [1, 2, 3]
+
+    ProcessingResponse:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [processing]
+          description: Статус фоновой операции
+
+    SuccessDataResponse:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: number
+          description: Результат вычисления (недостижимо в текущей реализации `/wrong`)
